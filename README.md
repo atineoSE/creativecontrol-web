@@ -7,6 +7,8 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
 - `main.js` — moves the light a little with the pointer, and sets the year.
 - `sand.js` — the sand figures (see below).
 - `favicon.svg` — three RGB circles that overlap.
+- `img/aphrodite.png` — the statue figure (see below).
+- `tools/mask.swift` — cuts the subject out of a photo, on this Mac (Apple Vision).
 
 ## The design
 
@@ -24,6 +26,11 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
   - Each figure is drawn in grey on a hidden canvas. Brighter pixels get more grains,
     which gives the shading. To change a figure, edit its function in `sand.js`.
   - Add `?shape=1` to the URL to start on a given figure (0 to 3) when you tune one.
+  - The head is built from a real statue: *Head of Aphrodite*, 325–100 BCE, Cleveland
+    Museum of Art, 1925.736. The photo is CC0 (open access), so no credit is required.
+    If the image fails to load, `sand.js` falls back to a drawn profile.
+  - The photo needs a steeper brightness curve than the drawn figures (3.2, not 1.7).
+    Otherwise the face turns into even noise.
   - Idea from shape-morphing particle demos (a p5.js CodePen) plus falling-sand
     effects. The code is our own.
 - The page respects `prefers-reduced-motion`: it shows one still figure.
@@ -39,3 +46,19 @@ python3 -m http.server 8765
 
 Any static host works: GitHub Pages, Cloudflare Pages or Netlify. Point the apex
 `creativecontrol.ai` at it. Keep the avatar spike on its own subdomain.
+
+## Make a figure from a photo
+
+Pick a photo with a plain background, then:
+
+```sh
+magick photo.jpg -crop WxH+0+0 +repage head.png        # crop away anything that is not the subject
+swift tools/mask.swift head.png mask.png              # run outside the Claude sandbox: Vision needs the Neural Engine
+magick head.png -colorspace Gray -clahe 10x10%+128+2.5 -level 12%,92% -evaluate pow 0.6 grey.png
+magick grey.png \( mask.png -threshold 50% -morphology Erode Disk:2 -blur 0x1 \) \
+  -alpha off -compose CopyOpacity -composite -trim +repage cut.png
+magick cut.png -resize 360x360 -background none -gravity center -extent 360x360 -strip img/figure.png
+```
+
+Don't use `-gamma` in the grey step. It switches the image to linear grey, and the
+next step then turns it black.

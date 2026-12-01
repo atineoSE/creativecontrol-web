@@ -1,14 +1,14 @@
 // Sand figures: RGB grains form a shape, hold, crumble (slowly, then fast) and rise into the next.
 // Shapes are drawn in grey on a hidden canvas; brighter pixels get more grains, which gives shading.
 
-(() => {
+function startSand(statueImg) {
   const canvas = document.querySelector("canvas.sand");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const S = 360; // size of the hidden drawing canvas
-  const N = innerWidth < 700 ? 4500 : 9000;
+  const N = innerWidth < 700 ? 6500 : 14000;
 
   // ---------- Timing (seconds) ----------
   const FORM_SPREAD = 1.3; // how long the build-up wave takes
@@ -253,10 +253,16 @@
     c.fill();
   }
 
-  const SHAPES = [tower, face, mountain, planet];
+  // Head of Aphrodite, 325–100 BCE. Cleveland Museum of Art, 1925.736, CC0.
+  // img/aphrodite.png is the museum photo cut out, in grey, with stronger local contrast.
+  function statue(c) {
+    c.drawImage(statueImg, 0, 0, S, S);
+  }
+
+  const SHAPES = [tower, statueImg ? statue : face, mountain, planet];
 
   // Turn a drawing into N grain positions in 0..1 coordinates.
-  function sample(draw) {
+  function sample(draw, curve = 1.7) {
     const off = document.createElement("canvas");
     off.width = off.height = S;
     const c = off.getContext("2d", { willReadFrequently: true });
@@ -274,7 +280,7 @@
     let n = 0;
     while (n < N) {
       const k = (Math.random() * idx.length) | 0;
-      if (Math.random() > 0.04 + 0.96 * Math.pow(w[k], 1.7)) continue; // brighter = denser, with strong contrast
+      if (Math.random() > 0.03 + 0.97 * Math.pow(w[k], curve)) continue; // brighter = denser; a higher curve = more contrast
       out[n * 2] = ((idx[k] % S) + Math.random()) / S;
       out[n * 2 + 1] = (((idx[k] / S) | 0) + Math.random()) / S;
       n++;
@@ -282,7 +288,8 @@
     return out;
   }
 
-  const targets = SHAPES.map(sample);
+  // The photo needs a steeper curve than the drawn figures for its features to show.
+  const targets = SHAPES.map((draw) => sample(draw, draw === statue && statueImg ? 3.2 : 1.7));
 
   // ---------- Layout ----------
 
@@ -319,7 +326,7 @@
 
   for (let i = 0; i < N; i++) {
     chan[i] = i % 3;
-    size[i] = (innerWidth < 700 ? 0.9 : 1.1) + Math.random() * (innerWidth < 700 ? 0.7 : 1);
+    size[i] = (innerWidth < 700 ? 0.8 : 0.95) + Math.random() * (innerWidth < 700 ? 0.6 : 0.8);
     phase[i] = Math.random() * Math.PI * 2;
     // start as a loose pile at the floor
     x[i] = box.x + Math.random() * box.s;
@@ -433,4 +440,11 @@
     mode = "hold";
   }
   requestAnimationFrame((n) => { t0 = n / 1000; frame(n); });
-})();
+}
+
+// Load the statue photo first. If it fails, use the drawn profile.
+{
+  const img = new Image();
+  img.src = "img/aphrodite.png";
+  img.decode().then(() => startSand(img), () => startSand(null));
+}
