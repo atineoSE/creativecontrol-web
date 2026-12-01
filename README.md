@@ -72,7 +72,9 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
 
 ## Tuning (dev panel)
 
-Open the page with `?dev` (for example `http://127.0.0.1:8765/?dev`). A panel on the
+Open the local preview with `?dev` (for example `http://127.0.0.1:8765/?dev`). The panel
+only loads on localhost; the live site ignores `?dev`, and `dev.js` is not published
+(see `_config.yml`). A panel on the
 left has a slider for each value in `SAND.defaults` at the top of `sand.js`: look,
 timing, build, cursor and crumble physics.
 

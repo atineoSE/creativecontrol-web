@@ -1,0 +1,5 @@
+# GitHub Pages (Jekyll) settings: keep local-only files off the live site.
+exclude:
+  - dev.js
+  - tools/
+  - README.md

@@ -38,7 +38,9 @@ const SAND = {
     landCrumble: 0.6, // seconds a fallen piece takes to crumble after it lands
     webgl: 1, // 1 = draw with the GPU (fast), 0 = canvas 2D (slow, the fallback); needs a reload
   },
-  dev: new URLSearchParams(location.search).has("dev"),
+  // dev panel only on this machine (local preview), never on the live site
+  dev: new URLSearchParams(location.search).has("dev") &&
+    ["localhost", "127.0.0.1", "[::1]", ""].includes(location.hostname),
   hooks: {}, // dev.js calls these: resize, restart
 };
 SAND.P = Object.assign({}, SAND.defaults, SAND.dev ? JSON.parse(localStorage.getItem("sand-dev") || "{}") : {});
