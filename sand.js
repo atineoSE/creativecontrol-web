@@ -1,21 +1,56 @@
 // Sand figures: RGB grains form a shape, hold, crumble (slowly, then fast) and rise into the next.
 // Shapes are drawn in grey on a hidden canvas; brighter pixels get more grains, which gives shading.
 
+// Tunable values. Open the page with ?dev to get sliders for them (dev.js).
+// In dev mode, the slider values are kept in localStorage; the live page always uses these defaults.
+const SAND = {
+  defaults: {
+    // look
+    grains: 14000, // desktop; needs a reload
+    grainsPhone: 6500, // screens narrower than 700px; needs a reload
+    dprCap: 1.5, // canvas pixel density limit: 2 is sharper on Retina, but 1.8x more pixels to fill
+    grainSize: 1, // scale of every grain
+    dotAlpha: 0.9,
+    streak: 0.35, // brightness of the streak behind a moving grain; 0 = off
+    // timing (seconds)
+    formSpread: 1.6, // how long the build-up wave takes
+    formDur: 3.0, // travel time of one grain, swirl included
+    hold: 3.4,
+    crumble: 3.8, // window in which grains let go
+    settle: 3.2, // time for the sand to slide and settle
+    // swirl
+    reach: 0.2, // how far out grains swing, as a share of the screen diagonal
+    turns: 1, // whole turns round the figure centre
+    extraTurn: 0.15, // share of grains that go one more turn
+    armPull: 0.45, // how strongly grains join the spiral arms mid-flight
+    armTwist: 3.2, // how tightly the arms wind
+    armSpeed: 1.1, // how fast the arms turn
+    flatten: 0.2, // squash mid-flight, reads as depth
+    // crumble physics
+    gravity: 2.4, // in figure heights per second squared
+    wind: 0.5, // in figure widths per second (each crumble adds up to 90% on top)
+    gust: 0.45, // how much the wind varies over time
+    windGrip: 1.6, // how quickly a flying grain picks up the wind speed
+    drag: 0.9, // air drag on the fall
+    lift: 0.012, // chance that the wind lifts a light grain off the pile
+    slide: 0.45, // chance a grain slides two cells (lower, rougher slopes)
+    sag: 0.06, // chance per frame that an undermined grain lets go early
+    tremble: 1, // shake before a grain lets go
+  },
+  dev: new URLSearchParams(location.search).has("dev"),
+  hooks: {}, // dev.js calls these: resize, restart
+};
+SAND.P = Object.assign({}, SAND.defaults, SAND.dev ? JSON.parse(localStorage.getItem("sand-dev") || "{}") : {});
+
 function startSand(statueImg) {
+  const P = SAND.P;
   const canvas = document.querySelector("canvas.sand");
   if (!canvas) return;
   const ctx = canvas.getContext("2d");
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const S = 360; // size of the hidden drawing canvas
-  const N = innerWidth < 700 ? 6500 : 14000;
-
-  // ---------- Timing (seconds) ----------
-  const FORM_SPREAD = 1.6; // how long the build-up wave takes
-  const FORM_DUR = 3.0; // travel time of one grain, swirl included
-  const HOLD = 3.4;
-  const CRUMBLE = 3.8; // window in which grains let go
-  const SETTLE = 3.2; // time for the sand to slide and settle
+  const N = Math.round(innerWidth < 700 ? P.grainsPhone : P.grains);
 
   // ---------- Shapes ----------
 
@@ -300,7 +335,7 @@ function startSand(statueImg) {
   let W = 0, H = 0, box = { x: 0, y: 0, s: 1 };
 
   function resize() {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
+    const dpr = Math.min(devicePixelRatio || 1, P.dprCap);
     W = innerWidth;
     H = innerHeight;
     canvas.width = W * dpr;
@@ -324,6 +359,7 @@ function startSand(statueImg) {
   const delay = new Float32Array(N), phase = new Float32Array(N);
   const r0 = new Float32Array(N), a0 = new Float32Array(N); // start, as distance and angle from the figure centre
   const turns = new Float32Array(N), reach = new Float32Array(N); // how far round and how far out each grain swirls
+  const tr = new Float32Array(N), ta = new Float32Array(N); // target, as distance (in box sizes) and angle from the centre
   const arm = new Float32Array(N); // which spiral arm the grain joins mid-flight, with a little spread
   const release = new Float32Array(N);
   const state = new Uint8Array(N); // 0 attached, 1 flying, 2 resting on the sand
@@ -362,11 +398,13 @@ function startSand(statueImg) {
       const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
       r0[i] = Math.hypot(x[i] - cx, y[i] - cy);
       a0[i] = Math.atan2(y[i] - cy, x[i] - cx);
-      turns[i] = Math.random() < 0.65 ? 1 : 2; // whole turns, so each grain ends at its own place
+      tr[i] = Math.hypot(T[i * 2] - 0.5, T[i * 2 + 1] - 0.5);
+      ta[i] = Math.atan2(T[i * 2 + 1] - 0.5, T[i * 2] - 0.5);
+      turns[i] = Math.round(P.turns) + (Math.random() < P.extraTurn ? 1 : 0); // whole turns, so each grain ends at its own place
       reach[i] = 0.15 + Math.random() * 0.85; // some grains stay close, some sweep the whole screen
       arm[i] = ((i % 3) * 2 * Math.PI) / 3 + (Math.random() + Math.random() - 1) * 0.35;
       // bottom of the figure first, so it builds upward
-      delay[i] = (1 - T[i * 2 + 1]) * FORM_SPREAD * 0.75 + Math.random() * FORM_SPREAD * 0.25;
+      delay[i] = (1 - T[i * 2 + 1]) * P.formSpread * 0.75 + Math.random() * P.formSpread * 0.25;
       state[i] = 0;
     }
   }
@@ -410,18 +448,18 @@ function startSand(statueImg) {
 
   function wind(t, yRel) {
     // gusts change over time and are stronger higher up
-    const gust = 0.55 + 0.45 * Math.sin(t * 1.3 + yRel * 4) * Math.sin(t * 0.37 + 1);
+    const gust = 1 - P.gust + P.gust * Math.sin(t * 1.3 + yRel * 4) * Math.sin(t * 0.37 + 1);
     return windDir * windStrength * gust * (1.25 - 0.5 * Math.min(1, Math.max(0, yRel)));
   }
 
   function beginCrumble() {
     grid.fill(0);
     windDir = Math.random() < 0.5 ? -1 : 1; // the wind picks a side each time
-    windStrength = box.s * (0.5 + Math.random() * 0.45);
+    windStrength = box.s * P.wind * (1 + Math.random() * 0.9);
     const T = targets[shape];
     for (let i = 0; i < N; i++) {
-      // Few grains let go at first, then more and more: P(released by t) = (t / CRUMBLE)^3
-      release[i] = CRUMBLE * Math.cbrt(Math.random());
+      // Few grains let go at first, then more and more: P(released by t) = (t / P.crumble)^3
+      release[i] = P.crumble * Math.cbrt(Math.random());
       state[i] = 0;
       occupy(i, Math.floor((T[i * 2] + LEFT) * G), Math.floor((T[i * 2 + 1] + TOP) * G), CAP);
     }
@@ -441,7 +479,7 @@ function startSand(statueImg) {
     const a = prefer, b = -prefer;
     if (free(gx + a, gy + 1)) return a;
     if (free(gx + b, gy + 1)) return b;
-    if (Math.random() < 0.45) {
+    if (Math.random() < P.slide) {
       if (free(gx + a, gy) && free(gx + 2 * a, gy + 1)) return 2 * a;
       if (free(gx + b, gy) && free(gx + 2 * b, gy + 1)) return 2 * b;
     }
@@ -450,29 +488,29 @@ function startSand(statueImg) {
 
   function stepCrumble(t, dt) {
     const T = targets[shape];
-    const g = box.s * 2.4; // gravity scales with the figure
+    const g = box.s * P.gravity; // gravity scales with the figure
     const cs = box.s / G; // cell size in pixels
     for (let i = 0; i < N; i++) {
       const st = state[i];
       if (st === 0) {
         // still part of the figure: tremble harder as the grain's moment comes
         const near = Math.max(0, 1 - (release[i] - t) / 1.2);
-        x[i] = box.x + T[i * 2] * box.s + Math.sin(t * 9 + phase[i]) * (0.3 + near);
-        y[i] = box.y + T[i * 2 + 1] * box.s + Math.cos(t * 7 + phase[i]) * (0.3 + near * 0.7);
+        x[i] = box.x + T[i * 2] * box.s + Math.sin(t * 9 + phase[i]) * (0.3 + near) * P.tremble;
+        y[i] = box.y + T[i * 2 + 1] * box.s + Math.cos(t * 7 + phase[i]) * (0.3 + near * 0.7) * P.tremble;
         if (t >= release[i]) { letGo(i, t); continue; }
         // undermined: nothing below and to either side, so the grain sags loose early
         const c = cell[i];
         if (c >= 0 && t > 0.4) {
           const gx = c % GW, gy = (c / GW) | 0;
-          if (free(gx, gy + 1) && free(gx - 1, gy + 1) && free(gx + 1, gy + 1) && Math.random() < 0.06) letGo(i, t);
+          if (free(gx, gy + 1) && free(gx - 1, gy + 1) && free(gx + 1, gy + 1) && Math.random() < P.sag) letGo(i, t);
         }
       } else if (st === 1) {
         // flying: gravity, air drag, and wind that pushes light grains harder
         const yRel = (y[i] - box.y) / box.s;
         const w = weight[i];
-        vx[i] += (wind(t, yRel) - vx[i]) * (1.6 / w) * dt;
+        vx[i] += (wind(t, yRel) - vx[i]) * (P.windGrip / w) * dt;
         vy[i] += g * dt;
-        vy[i] -= vy[i] * (0.9 / w) * dt;
+        vy[i] -= vy[i] * (P.drag / w) * dt;
         // move in steps of at most one cell, so fast grains don't pass through the sand
         const dx = vx[i] * dt, dy = vy[i] * dt;
         const n = Math.min(10, Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / cs)));
@@ -513,7 +551,7 @@ function startSand(statueImg) {
           if (r !== 0) { vacate(i); state[i] = 1; vx[i] = r * cs * 14; vy[i] = 0; }
           else if (free(gx, gy - 1)) {
             // on the surface: a gust can lift a light grain and carry it off
-            const lift = (Math.abs(wind(t, (y[i] - box.y) / box.s)) / box.s) * 0.012 / (weight[i] * weight[i]);
+            const lift = (Math.abs(wind(t, (y[i] - box.y) / box.s)) / box.s) * P.lift / (weight[i] * weight[i]);
             if (Math.random() < lift) {
               vacate(i);
               state[i] = 1;
@@ -536,6 +574,7 @@ function startSand(statueImg) {
   function frame(now) {
     const dtFrame = lastNow ? (now - lastNow) / 1000 : 1 / 60;
     lastNow = now;
+    const jsStart = SAND.dev ? performance.now() : 0;
     let t = now / 1000 - t0;
     if (AT >= 0) t = Math.min(t, AT);
     const T = targets[shape];
@@ -556,38 +595,37 @@ function startSand(statueImg) {
       // Swirl: each grain travels round the figure centre in a spiral. It swings out
       // (up to the edges of the screen), then winds in to its place in the figure.
       const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
-      const R = Math.hypot(W, H) * 0.42;
+      const R = Math.hypot(W, H) * P.reach;
       for (let i = 0; i < N; i++) {
-        const k = Math.min(1, Math.max(0, (t - delay[i]) / FORM_DUR));
+        const k = Math.min(1, Math.max(0, (t - delay[i]) / P.formDur));
         const e = ease(k);
-        const tx = box.x + T[i * 2] * box.s - cx, ty = box.y + T[i * 2 + 1] * box.s - cy;
-        const r1 = Math.hypot(tx, ty), a1 = Math.atan2(ty, tx);
+        const r1 = tr[i] * box.s, a1 = ta[i];
         let da = a1 - a0[i];
         da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI; // shortest way round...
         da += turns[i] * 2 * Math.PI; // ...plus whole turns, all the same way
         let a = a0[i] + da * e;
         // Mid-flight, pull the grain onto a spiral arm that turns over time (a galaxy)
-        const m = Math.pow(Math.sin(Math.PI * e), 1.5);
+        const m = k > 0 && k < 1 ? Math.pow(Math.sin(Math.PI * e), 1.5) : 0;
         if (m > 0.001) {
           const rr = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
-          let d = arm[i] + t * 1.1 + (rr / R) * 3.2 - a;
+          let d = arm[i] + t * P.armSpeed + (rr / (R || 1)) * P.armTwist - a;
           d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-          a += d * m * 0.85;
+          a += d * m * P.armPull;
         }
         const r = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
         x[i] = cx + Math.cos(a) * r;
-        y[i] = cy + Math.sin(a) * r * (1 - 0.2 * Math.sin(Math.PI * e)); // flatter mid-flight, reads as depth
+        y[i] = cy + Math.sin(a) * r * (1 - P.flatten * Math.sin(Math.PI * e)); // flatter mid-flight, reads as depth
       }
-      if (t > FORM_SPREAD + FORM_DUR) { mode = "hold"; t0 += t; }
+      if (t > P.formSpread + P.formDur) { mode = "hold"; t0 += t; }
     } else if (mode === "hold") {
       for (let i = 0; i < N; i++) {
         x[i] = box.x + T[i * 2] * box.s + Math.sin(t * 2 + phase[i]) * 0.35;
         y[i] = box.y + T[i * 2 + 1] * box.s + Math.cos(t * 1.7 + phase[i]) * 0.35;
       }
-      if (t > HOLD && !still) { mode = "crumble"; t0 += t; beginCrumble(); }
+      if (t > P.hold && !still) { mode = "crumble"; t0 += t; beginCrumble(); }
     } else if (mode === "crumble") {
       if (!(AT >= 0 && t >= AT)) stepCrumble(t, Math.min(1 / 30, Math.max(1 / 240, dtFrame)));
-      if (t > CRUMBLE + SETTLE) {
+      if (t > P.crumble + P.settle) {
         shape = (shape + 1) % SHAPES.length;
         mode = "form";
         t0 += t;
@@ -602,7 +640,7 @@ function startSand(statueImg) {
     ctx.lineCap = "round";
     for (let c = 0; c < 3; c++) {
       ctx.strokeStyle = COLORS[c];
-      ctx.globalAlpha = 0.35;
+      ctx.globalAlpha = P.streak;
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       for (let i = c; i < N; i += 3) {
@@ -613,15 +651,17 @@ function startSand(statueImg) {
           ctx.lineTo(x[i], y[i]);
         }
       }
-      ctx.stroke();
-      ctx.globalAlpha = 0.9;
+      if (P.streak > 0) ctx.stroke();
+      ctx.globalAlpha = P.dotAlpha;
       ctx.fillStyle = COLORS[c];
-      for (let i = c; i < N; i += 3) ctx.fillRect(x[i], y[i], size[i], size[i]);
+      const gs = P.grainSize;
+      for (let i = c; i < N; i += 3) ctx.fillRect(x[i], y[i], size[i] * gs, size[i] * gs);
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
     px.set(x);
     py.set(y);
+    if (SAND.dev && SAND.hooks.frame) SAND.hooks.frame(dtFrame, performance.now() - jsStart, mode);
 
     if (!still || mode !== "hold") requestAnimationFrame(frame);
   }
@@ -642,6 +682,10 @@ function startSand(statueImg) {
   addEventListener("resize", () => { resize(); redraw(); });
   addEventListener("scroll", redraw, { passive: true });
 
+  SAND.hooks.resize = resize;
+  SAND.hooks.restart = (s) => { shape = s % SHAPES.length; mode = "form"; t0 = lastNow / 1000; beginForm(); };
+  SAND.hooks.crumble = () => { mode = "crumble"; t0 = lastNow / 1000; beginCrumble(); };
+
   requestAnimationFrame((n) => { t0 = n / 1000; frame(n); });
 }
 
@@ -650,4 +694,9 @@ function startSand(statueImg) {
   const img = new Image();
   img.src = "img/aphrodite.png";
   img.decode().then(() => startSand(img), () => startSand(null));
+  if (SAND.dev) {
+    const s = document.createElement("script");
+    s.src = "dev.js";
+    document.body.append(s);
+  }
 }

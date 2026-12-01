@@ -6,6 +6,7 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
 - `styles.css` — layout, the three RGB lights, and the logo.
 - `main.js` — moves the light a little with the pointer, and sets the year.
 - `sand.js` — the sand figures (see below).
+- `dev.js` — the slider panel for tuning (only loaded with `?dev`, see below).
 - `favicon.svg` — three RGB circles that overlap.
 - `img/aphrodite.png` — the statue figure (see below).
 - `tools/mask.swift` — cuts the subject out of a photo, on this Mac (Apple Vision).
@@ -59,6 +60,30 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
   shows them side by side. Desktop has the text on the left and the figure on the right.
   The page scrolls when the content is taller than the screen.
 - The page respects `prefers-reduced-motion`: it shows one still figure.
+
+## Tuning (dev panel)
+
+Open the page with `?dev` (for example `http://127.0.0.1:8765/?dev`). A panel on the
+left has a slider for each value in `SAND.defaults` at the top of `sand.js`: look,
+timing, swirl and crumble physics.
+
+- Changes apply at once. They are kept in this browser (localStorage), so a reload keeps
+  them. The live page, without `?dev`, ignores them and uses the defaults.
+- Changed values show in orange. Double-click a row to reset it. "Reset all" clears them.
+- "Copy changes" copies the changed values as JSON. To keep them, copy them into
+  `SAND.defaults`.
+- "Build" and "Crumble" restart a phase, on the figure picked in the list.
+- The top line shows frames per second, and the script time per frame. "Page layers"
+  turns the lamps and the noise overlay on and off, and can put back the old CSS blur,
+  to see what each one costs on this machine.
+
+## Speed
+
+- The lamps have no CSS blur. A blur over moving children is drawn again every frame;
+  that made the animation choppy on large Retina screens. Their soft gradients replace it.
+- The canvas draws at 1.5× pixel density at most (`dprCap`), not 2×: that is 44% fewer
+  pixels to fill on Retina screens.
+- The script takes about 4–7 ms per frame on a laptop (shown in the dev panel).
 
 ## Preview
 

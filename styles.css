@@ -26,7 +26,8 @@ body {
 .light {
   position: fixed;
   inset: -20vmax;
-  filter: blur(70px) saturate(1.2);
+  /* No CSS blur here: a filter over moving children is re-drawn every frame, which is
+     costly on large and Retina screens. The gradients below are soft enough on their own. */
   opacity: 0.3;
   transform: translate(calc(var(--px) * -2vmin), calc(var(--py) * -2vmin));
   transition: transform 1.2s cubic-bezier(.2, .7, .2, 1);
@@ -41,10 +42,11 @@ body {
   margin: -31vmin 0 0 -31vmin;
   border-radius: 50%;
   mix-blend-mode: screen;
+  will-change: transform;
 }
-.lamp.r { background: radial-gradient(circle, #ff1e3c 0%, #ff1e3c00 68%); animation: drift-r 23s ease-in-out infinite; }
-.lamp.g { background: radial-gradient(circle, #19ff7a 0%, #19ff7a00 68%); animation: drift-g 29s ease-in-out infinite; }
-.lamp.b { background: radial-gradient(circle, #2a5bff 0%, #2a5bff00 68%); animation: drift-b 19s ease-in-out infinite; }
+.lamp.r { background: radial-gradient(circle, #ff1e3c 0%, #ff1e3cb0 22%, #ff1e3c50 45%, #ff1e3c18 62%, #ff1e3c00 75%); animation: drift-r 23s ease-in-out infinite; }
+.lamp.g { background: radial-gradient(circle, #19ff7a 0%, #19ff7ab0 22%, #19ff7a50 45%, #19ff7a18 62%, #19ff7a00 75%); animation: drift-g 29s ease-in-out infinite; }
+.lamp.b { background: radial-gradient(circle, #2a5bff 0%, #2a5bffb0 22%, #2a5bff50 45%, #2a5bff18 62%, #2a5bff00 75%); animation: drift-b 19s ease-in-out infinite; }
 
 @keyframes drift-r {
   0%, 100% { transform: translate(-28vmin, -12vmin) scale(1); }
