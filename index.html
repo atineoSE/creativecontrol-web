@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CreativeControl — Engineering solutions for the modern artist</title>
+  <meta name="description" content="Engineering solutions for the modern artist.">
+  <meta name="theme-color" content="#07070a">
+
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://creativecontrol.ai/">
+  <meta property="og:title" content="CreativeControl">
+  <meta property="og:description" content="Engineering solutions for the modern artist.">
+
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@1,9..144,300&family=Space+Grotesk:wght@400;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <!-- Additive light: three RGB lamps that drift and overlap -->
+  <div class="light" aria-hidden="true">
+    <span class="lamp r"></span>
+    <span class="lamp g"></span>
+    <span class="lamp b"></span>
+  </div>
+  <svg class="grain" aria-hidden="true">
+    <filter id="noise"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="3" stitchTiles="stitch"/></filter>
+    <rect width="100%" height="100%" filter="url(#noise)"/>
+  </svg>
+
+  <main>
+    <h1 class="logo">
+      <span class="sr-only">CreativeControl</span>
+      <!-- Three colour channels, slightly out of register; they meet as white -->
+      <span class="channel r" aria-hidden="true"><span class="creative">Creative</span><span class="control">Control</span></span>
+      <span class="channel g" aria-hidden="true"><span class="creative">Creative</span><span class="control">Control</span></span>
+      <span class="channel b" aria-hidden="true"><span class="creative">Creative</span><span class="control">Control</span></span>
+    </h1>
+
+    <p class="mission">Engineering solutions for the modern artist</p>
+
+    <a class="contact" href="mailto:info@creativecontrol.ai">info@creativecontrol.ai</a>
+  </main>
+
+  <footer>© <span id="year">2026</span> CreativeControl</footer>
+
+  <script src="main.js" defer></script>
+</body>
+</html>
