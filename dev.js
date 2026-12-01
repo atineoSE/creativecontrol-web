@@ -23,14 +23,13 @@
       ["crumble", 0.5, 10, 0.1],
       ["settle", 0, 10, 0.1],
     ],
-    Swirl: [
-      ["reach", 0, 0.8, 0.01],
-      ["turns", 0, 3, 1],
-      ["extraTurn", 0, 1, 0.05],
-      ["armPull", 0, 1, 0.05],
-      ["armTwist", 0, 8, 0.1],
-      ["armSpeed", 0, 4, 0.1],
-      ["flatten", 0, 0.6, 0.02],
+    Build: [
+      ["rise", 0, 0.3, 0.01],
+      ["sway", 0, 0.2, 0.005],
+    ],
+    Cursor: [
+      ["cursorRadius", 0.01, 0.25, 0.005],
+      ["cursorForce", 0, 2, 0.05],
     ],
     Crumble: [
       ["gravity", 0.2, 8, 0.1],

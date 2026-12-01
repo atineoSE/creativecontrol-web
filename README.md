@@ -23,11 +23,15 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
   figure, hold it, then crumble. Few grains fall at first, then more and more, and they
   pile up on the ground. Then they swirl up into the next figure: a tower, a Greek
   statue head, a mountain, a planet. Where grains overlap, the colours add up to white.
-  - **The swirl:** each grain spirals round the figure centre. Mid-flight it swings out
-    across the whole screen and joins one of three turning spiral arms, like a galaxy.
-    Then it winds in to its place. The bottom of the figure lands first. Moving grains
-    leave short streaks. The canvas is cleared every frame, so grains keep the same
-    colour moving or still.
+  - **The build:** each grain rises from the sand pile to its place in the next figure,
+    a little above it at first, and drops in. Grains and places are paired left to right,
+    so sand rises from the part of the pile right under its place. The bottom of the
+    figure fills first. Moving grains leave short streaks. The canvas is cleared every
+    frame, so grains keep the same colour moving or still.
+  - **The cursor:** moving the pointer (or a finger) through the built figure breaks it.
+    Grains near the pointer are thrown along its path, and the rest starts to crumble.
+    The timed decay still runs: the rest of the hold time, then the normal crumble.
+    While the figure crumbles, the pointer also stirs the sand.
   - **The crumble (physics):** a hybrid in the style of falling-sand games (Noita,
     sandspiel). Grains fly freely with gravity, air drag and wind, but collide against
     a coarse grid. Grains still in the figure make their cells solid, so loose grains
@@ -40,7 +44,7 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
       drift further, and heavy ones drop straight down.
     - **Slope:** a grain sometimes slides two cells instead of one, so the pile is a
       rough dune rather than a perfect 45° pyramid.
-  - **Layout:** the canvas covers the screen, so the swirl can go anywhere. The figure
+  - **Layout:** the canvas covers the screen, so thrown grains can fly anywhere. The figure
     itself sits over the empty `.figure-slot` element, which the CSS places. If the slot
     moves (scroll, resize), the grains move with it.
   - Each figure is drawn in grey on a hidden canvas. Brighter pixels get more grains,
@@ -65,7 +69,7 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
 
 Open the page with `?dev` (for example `http://127.0.0.1:8765/?dev`). A panel on the
 left has a slider for each value in `SAND.defaults` at the top of `sand.js`: look,
-timing, swirl and crumble physics.
+timing, build, cursor and crumble physics.
 
 - Changes apply at once. They are kept in this browser (localStorage), so a reload keeps
   them. The live page, without `?dev`, ignores them and uses the defaults.

@@ -14,18 +14,16 @@ const SAND = {
     streak: 0.35, // brightness of the streak behind a moving grain; 0 = off
     // timing (seconds)
     formSpread: 1.6, // how long the build-up wave takes
-    formDur: 3.0, // travel time of one grain, swirl included
+    formDur: 2.4, // travel time of one grain from the pile to its place
     hold: 3.4,
     crumble: 3.8, // window in which grains let go
     settle: 3.2, // time for the sand to slide and settle
-    // swirl
-    reach: 0.2, // how far out grains swing, as a share of the screen diagonal
-    turns: 1, // whole turns round the figure centre
-    extraTurn: 0.15, // share of grains that go one more turn
-    armPull: 0.45, // how strongly grains join the spiral arms mid-flight
-    armTwist: 3.2, // how tightly the arms wind
-    armSpeed: 1.1, // how fast the arms turn
-    flatten: 0.2, // squash mid-flight, reads as depth
+    // build (grains rise from the pile to their place, bottom of the figure first)
+    rise: 0.05, // how far a grain rises above its place before it drops in (share of the figure)
+    sway: 0.03, // sideways wobble on the way up (share of the figure)
+    // cursor: moving the pointer through the figure or the sand knocks grains loose
+    cursorRadius: 0.06, // reach of the pointer (share of the figure)
+    cursorForce: 0.6, // how much of the pointer's speed passes to the grains
     // crumble physics
     gravity: 2.4, // in figure heights per second squared
     wind: 0.5, // in figure widths per second (each crumble adds up to 90% on top)
@@ -483,10 +481,8 @@ function startSand(statueImg) {
   const x = new Float32Array(N), y = new Float32Array(N);
   const vx = new Float32Array(N), vy = new Float32Array(N);
   const delay = new Float32Array(N), phase = new Float32Array(N);
-  const r0 = new Float32Array(N), a0 = new Float32Array(N); // start, as distance and angle from the figure centre
-  const turns = new Float32Array(N), reach = new Float32Array(N); // how far round and how far out each grain swirls
-  const tr = new Float32Array(N), ta = new Float32Array(N); // target, as distance (in box sizes) and angle from the centre
-  const arm = new Float32Array(N); // which spiral arm the grain joins mid-flight, with a little spread
+  const sx = new Float32Array(N), sy = new Float32Array(N); // where the grain starts the build, in box units
+  const cur = new Float32Array(N * 2); // the current figure: grain i's place, in box units (0..1)
   const release = new Float32Array(N);
   const state = new Uint8Array(N); // 0 attached, 1 flying, 2 resting on the sand
   const cell = new Int32Array(N); // grid cell a grain sits in (attached or resting), -1 if none
@@ -519,22 +515,31 @@ function startSand(statueImg) {
   let mode = "form";
   let t0 = performance.now() / 1000;
 
+  // Give each grain a place in the next figure. Grains and places are both sorted left to
+  // right and paired up, so sand rises from the part of the pile right under its place.
+  const byGrain = new Uint32Array(N), byPlace = new Uint32Array(N);
   function beginForm() {
     const T = targets[shape];
     for (let i = 0; i < N; i++) {
-      const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
-      r0[i] = Math.hypot(x[i] - cx, y[i] - cy);
-      a0[i] = Math.atan2(y[i] - cy, x[i] - cx);
-      tr[i] = Math.hypot(T[i * 2] - 0.5, T[i * 2 + 1] - 0.5);
-      ta[i] = Math.atan2(T[i * 2 + 1] - 0.5, T[i * 2] - 0.5);
-      turns[i] = Math.round(P.turns) + (Math.random() < P.extraTurn ? 1 : 0); // whole turns, so each grain ends at its own place
-      reach[i] = 0.15 + Math.random() * 0.85; // some grains stay close, some sweep the whole screen
-      arm[i] = ((i % 3) * 2 * Math.PI) / 3 + (Math.random() + Math.random() - 1) * 0.35;
+      sx[i] = (x[i] - box.x) / box.s;
+      sy[i] = (y[i] - box.y) / box.s;
+      byGrain[i] = byPlace[i] = i;
+    }
+    byGrain.sort((a, b) => sx[a] - sx[b]);
+    byPlace.sort((a, b) => T[a * 2] - T[b * 2]);
+    for (let k = 0; k < N; k++) {
+      const i = byGrain[k], j = byPlace[k];
+      cur[i * 2] = T[j * 2];
+      cur[i * 2 + 1] = T[j * 2 + 1];
+    }
+    for (let i = 0; i < N; i++) {
       // bottom of the figure first, so it builds upward
-      delay[i] = (1 - T[i * 2 + 1]) * P.formSpread * 0.75 + Math.random() * P.formSpread * 0.25;
+      delay[i] = (1 - cur[i * 2 + 1]) * P.formSpread * 0.85 + Math.random() * P.formSpread * 0.15;
       state[i] = 0;
     }
   }
+  // Before the first build (and for ?crumble / still mode) the figure is the shape as sampled.
+  cur.set(targets[shape]);
 
   // ---------- Sand physics (crumble) ----------
   // A hybrid in the style of falling-sand games: grains fly freely (gravity, wind, weight),
@@ -579,14 +584,18 @@ function startSand(statueImg) {
     return windDir * windStrength * gust * (1.25 - 0.5 * Math.min(1, Math.max(0, yRel)));
   }
 
-  function beginCrumble() {
+  // offset: seconds before the timed decay starts (when the cursor breaks the figure early,
+  // the rest of the hold time still runs before the timed decay)
+  let crumbleOffset = 0;
+  function beginCrumble(offset = 0) {
+    crumbleOffset = offset;
     grid.fill(0);
     windDir = Math.random() < 0.5 ? -1 : 1; // the wind picks a side each time
     windStrength = box.s * P.wind * (1 + Math.random() * 0.9);
-    const T = targets[shape];
+    const T = cur;
     for (let i = 0; i < N; i++) {
       // Few grains let go at first, then more and more: P(released by t) = (t / P.crumble)^3
-      release[i] = P.crumble * Math.cbrt(Math.random());
+      release[i] = offset + P.crumble * Math.cbrt(Math.random());
       state[i] = 0;
       occupy(i, Math.floor((T[i * 2] + LEFT) * G), Math.floor((T[i * 2 + 1] + TOP) * G), CAP);
     }
@@ -614,7 +623,7 @@ function startSand(statueImg) {
   }
 
   function stepCrumble(t, dt) {
-    const T = targets[shape];
+    const T = cur;
     const g = box.s * P.gravity; // gravity scales with the figure
     const cs = box.s / G; // cell size in pixels
     for (let i = 0; i < N; i++) {
@@ -695,6 +704,51 @@ function startSand(statueImg) {
 
   beginForm();
 
+  // ---------- Cursor ----------
+  // Moving the pointer through the built figure breaks it: the figure starts to crumble at
+  // once, and grains near the pointer are thrown along its path. The timed decay still runs.
+  const ptr = { x: -1e9, y: -1e9, vx: 0, vy: 0, t: -1 };
+  const onMove = (cx, cy) => {
+    const now = performance.now() / 1000;
+    const dt = Math.max(1 / 120, now - ptr.t);
+    const fresh = now - ptr.t < 0.15;
+    ptr.vx = fresh ? ptr.vx * 0.4 + ((cx - ptr.x) / dt) * 0.6 : 0;
+    ptr.vy = fresh ? ptr.vy * 0.4 + ((cy - ptr.y) / dt) * 0.6 : 0;
+    ptr.x = cx;
+    ptr.y = cy;
+    ptr.t = now;
+  };
+  addEventListener("pointermove", (e) => onMove(e.clientX, e.clientY), { passive: true });
+  addEventListener("touchmove", (e) => onMove(e.touches[0].clientX, e.touches[0].clientY), { passive: true });
+
+  function touchesFigure() {
+    const r2 = (P.cursorRadius * box.s) ** 2;
+    for (let i = 0; i < N; i++) {
+      const dx = x[i] - ptr.x, dy = y[i] - ptr.y;
+      if (dx * dx + dy * dy < r2) return true;
+    }
+    return false;
+  }
+
+  function pushGrains(t) {
+    const rad = P.cursorRadius * box.s, r2 = rad * rad;
+    const cap = box.s * 4; // limit the pointer speed passed on, in px/s
+    const pvx = Math.max(-cap, Math.min(cap, ptr.vx)) * P.cursorForce;
+    const pvy = Math.max(-cap, Math.min(cap, ptr.vy)) * P.cursorForce;
+    for (let i = 0; i < N; i++) {
+      const dx = x[i] - ptr.x, dy = y[i] - ptr.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 >= r2) continue;
+      const d = Math.sqrt(d2) || 1, f = 1 - d / rad;
+      if (state[i] === 0) letGo(i, t);
+      else if (state[i] === 2) { vacate(i); state[i] = 1; vx[i] = vy[i] = 0; }
+      // follow the pointer's motion, plus a small push out from its centre; light grains fly further
+      const w = weight[i];
+      vx[i] += ((pvx - vx[i]) * f * 0.8 + (dx / d) * box.s * 0.25 * f) / w;
+      vy[i] += ((pvy - vy[i]) * f * 0.8 + (dy / d) * box.s * 0.25 * f) / w;
+    }
+  }
+
   let lastNow = 0;
   function frame(now) {
     const dtFrame = lastNow ? (now - lastNow) / 1000 : 1 / 60;
@@ -702,7 +756,7 @@ function startSand(statueImg) {
     const jsStart = SAND.dev ? performance.now() : 0;
     let t = now / 1000 - t0;
     if (AT >= 0) t = Math.min(t, AT);
-    const T = targets[shape];
+    const T = cur;
     const nb = measure();
     if (nb.x !== box.x || nb.y !== box.y || nb.s !== box.s) {
       // the slot moved or changed size: carry the loose grains along
@@ -716,30 +770,28 @@ function startSand(statueImg) {
       box = nb;
     }
 
+    // The pointer breaks the figure once it is built, and stirs the sand while it crumbles.
+    if (!still && mode !== "form" && now / 1000 - ptr.t < 0.12 && !(AT >= 0)) {
+      if (mode === "hold" && touchesFigure()) {
+        mode = "crumble";
+        const left = Math.max(0, P.hold - t); // what is left of the hold still runs
+        t0 += t;
+        t = 0;
+        beginCrumble(left);
+      }
+      if (mode === "crumble") pushGrains(t);
+    }
+
     if (mode === "form") {
-      // Swirl: each grain travels round the figure centre in a spiral. It swings out
-      // (up to the edges of the screen), then winds in to its place in the figure.
-      const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
-      const R = Math.hypot(W, H) * P.reach;
+      // Build: each grain rises from the pile to its place, a little above it at first, and
+      // drops in. The bottom of the figure fills first.
       for (let i = 0; i < N; i++) {
         const k = Math.min(1, Math.max(0, (t - delay[i]) / P.formDur));
-        const e = ease(k);
-        const r1 = tr[i] * box.s, a1 = ta[i];
-        let da = a1 - a0[i];
-        da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI; // shortest way round...
-        da += turns[i] * 2 * Math.PI; // ...plus whole turns, all the same way
-        let a = a0[i] + da * e;
-        // Mid-flight, pull the grain onto a spiral arm that turns over time (a galaxy)
-        const m = k > 0 && k < 1 ? Math.pow(Math.sin(Math.PI * e), 1.5) : 0;
-        if (m > 0.001) {
-          const rr = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
-          let d = arm[i] + t * P.armSpeed + (rr / (R || 1)) * P.armTwist - a;
-          d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
-          a += d * m * P.armPull;
-        }
-        const r = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
-        x[i] = cx + Math.cos(a) * r;
-        y[i] = cy + Math.sin(a) * r * (1 - P.flatten * Math.sin(Math.PI * e)); // flatter mid-flight, reads as depth
+        const e = ease(k), arc = Math.sin(Math.PI * e);
+        const ux = sx[i] + (T[i * 2] - sx[i]) * e + arc * P.sway * Math.sin(t * 5 + phase[i]);
+        const uy = sy[i] + (T[i * 2 + 1] - sy[i]) * e - arc * P.rise;
+        x[i] = box.x + ux * box.s;
+        y[i] = box.y + uy * box.s;
       }
       if (t > P.formSpread + P.formDur) { mode = "hold"; t0 += t; }
     } else if (mode === "hold") {
@@ -750,7 +802,7 @@ function startSand(statueImg) {
       if (t > P.hold && !still) { mode = "crumble"; t0 += t; beginCrumble(); }
     } else if (mode === "crumble") {
       if (!(AT >= 0 && t >= AT)) stepCrumble(t, Math.min(1 / 30, Math.max(1 / 240, dtFrame)));
-      if (t > P.crumble + P.settle) {
+      if (t > crumbleOffset + P.crumble + P.settle) {
         shape = (shape + 1) % SHAPES.length;
         mode = "form";
         t0 += t;
@@ -798,13 +850,13 @@ function startSand(statueImg) {
 
   if (params.has("crumble") && !still) {
     // Tuning aid: start with the figure built and go straight to the crumble
-    for (let i = 0; i < N; i++) { x[i] = px[i] = box.x + targets[shape][i * 2] * box.s; y[i] = py[i] = box.y + targets[shape][i * 2 + 1] * box.s; }
+    for (let i = 0; i < N; i++) { x[i] = px[i] = box.x + cur[i * 2] * box.s; y[i] = py[i] = box.y + cur[i * 2 + 1] * box.s; }
     mode = "crumble";
     beginCrumble();
   }
   if (still) {
     // No motion: draw the first figure once, in place.
-    for (let i = 0; i < N; i++) { x[i] = box.x + targets[shape][i * 2] * box.s; y[i] = box.y + targets[shape][i * 2 + 1] * box.s; }
+    for (let i = 0; i < N; i++) { x[i] = box.x + cur[i * 2] * box.s; y[i] = box.y + cur[i * 2 + 1] * box.s; }
     mode = "hold";
   }
   // With motion, every frame redraws. Without it, redraw only when the layout changes.
