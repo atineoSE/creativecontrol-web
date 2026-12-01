@@ -21,7 +21,7 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
 - **Mission:** "Engineering solutions for the modern artist".
 - **Sand figures:** about 14,000 red, green and blue grains (6,500 on phones) build a
   figure, hold it, then crumble. Few grains fall at first, then more and more, and they
-  pile up on the ground. Then they swirl up into the next figure: a tower, a Greek
+  pile up on the ground. Then they rise into the next figure: a tower, a Greek
   statue head, a mountain, a planet. Where grains overlap, the colours add up to white.
   - **The build:** each grain rises from the sand pile to its place in the next figure,
     a little above it at first, and drops in. Grains and places are paired left to right,

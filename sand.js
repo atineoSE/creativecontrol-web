@@ -451,7 +451,7 @@ function startSand(statueImg) {
 
   // ---------- Layout ----------
 
-  // The canvas covers the screen, so grains can swirl anywhere. The figure itself sits
+  // The canvas covers the screen, so thrown grains can fly anywhere. The figure itself sits
   // over .figure-slot, which the CSS places. When the slot moves (scroll, resize), every
   // grain moves with it.
   const slot = document.querySelector(".figure-slot");
