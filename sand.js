@@ -14,8 +14,8 @@ function startSand(statueImg) {
   const FORM_SPREAD = 1.6; // how long the build-up wave takes
   const FORM_DUR = 3.0; // travel time of one grain, swirl included
   const HOLD = 3.4;
-  const CRUMBLE = 4.2; // window in which grains let go
-  const SETTLE = 1.1; // time for the last grains to land
+  const CRUMBLE = 3.8; // window in which grains let go
+  const SETTLE = 3.2; // time for the sand to slide and settle
 
   // ---------- Shapes ----------
 
@@ -325,21 +325,31 @@ function startSand(statueImg) {
   const r0 = new Float32Array(N), a0 = new Float32Array(N); // start, as distance and angle from the figure centre
   const turns = new Float32Array(N), reach = new Float32Array(N); // how far round and how far out each grain swirls
   const arm = new Float32Array(N); // which spiral arm the grain joins mid-flight, with a little spread
-  const release = new Float32Array(N), floor = new Float32Array(N);
-  const state = new Uint8Array(N); // 0 attached, 1 falling, 2 landed
+  const release = new Float32Array(N);
+  const state = new Uint8Array(N); // 0 attached, 1 flying, 2 resting on the sand
+  const cell = new Int32Array(N); // grid cell a grain sits in (attached or resting), -1 if none
+  const px = new Float32Array(N), py = new Float32Array(N); // last frame's position, for trails
   const chan = new Uint8Array(N);
   const size = new Float32Array(N);
+  const weight = new Float32Array(N); // light grains drift with the wind, heavy ones drop
+  const sub = new Float32Array(N * 2); // where in its cell a resting grain sits
 
   for (let i = 0; i < N; i++) {
     chan[i] = i % 3;
-    size[i] = (innerWidth < 700 ? 0.8 : 0.95) + Math.random() * (innerWidth < 700 ? 0.6 : 0.8);
+    weight[i] = 0.45 + Math.pow(Math.random(), 1.8) * 1.3;
+    size[i] = (innerWidth < 700 ? 0.7 : 0.8) + Math.sqrt(weight[i]) * (innerWidth < 700 ? 0.55 : 0.7);
     phase[i] = Math.random() * Math.PI * 2;
+    sub[i * 2] = Math.random() - 0.5;
+    sub[i * 2 + 1] = Math.random() - 0.5;
     // start as a loose pile at the floor
     x[i] = box.x + Math.random() * box.s;
-    y[i] = box.y + box.s * (0.97 + Math.random() * 0.02);
+    y[i] = box.y + box.s * (0.97 - Math.pow(Math.random(), 3) * 0.05);
+    px[i] = x[i];
+    py[i] = y[i];
   }
 
-  // Tuning aids: ?shape=1 starts on the statue; ?at=2 stops the clock 2 s into the first build
+  // Tuning aids: ?shape=1 starts on the statue; ?at=2 stops the clock 2 s into the first phase;
+  // ?crumble=1 skips the build and starts crumbling
   const params = new URLSearchParams(location.search);
   let shape = (parseInt(params.get("shape"), 10) || 0) % SHAPES.length;
   const AT = parseFloat(params.get("at"));
@@ -361,14 +371,158 @@ function startSand(statueImg) {
     }
   }
 
+  // ---------- Sand physics (crumble) ----------
+  // A hybrid in the style of falling-sand games: grains fly freely (gravity, wind, weight),
+  // but collide against a coarse grid. Cells hold the grains still in the figure and the
+  // grains at rest, so loose grains land on the figure and roll down its sides.
+  // Grid units are fractions of the figure box, so the grid follows scroll and resize.
+
+  const G = Math.round(Math.sqrt(N) * 1.3); // cells across the figure box
+  const CAP = 2; // grains per cell
+  const LEFT = 0.7, TOP = 0.3; // grid reaches this far left of and above the box
+  const GW = Math.round(G * (1 + 2 * LEFT)), FLOOR_ROW = Math.round(G * (TOP + 0.97));
+  const grid = new Uint16Array(GW * (FLOOR_ROW + 1));
+  const occ = new Uint8Array(N); // how much of its cell a grain fills: CAP while in the figure (solid), 1 at rest
+  let windDir = 1, windStrength = 0;
+
+  const cellOf = (gx, gy) => (gx < 0 || gx >= GW || gy < 0 ? -1 : gy > FLOOR_ROW ? -2 : gy * GW + gx);
+  // free: off the grid sideways or above counts as open air; below the floor is solid
+  function free(gx, gy) {
+    const c = cellOf(gx, gy);
+    return c === -1 || (c >= 0 && grid[c] < CAP);
+  }
+  const gxOf = (px_) => Math.floor(((px_ - box.x) / box.s + LEFT) * G);
+  const gyOf = (py_) => Math.floor(((py_ - box.y) / box.s + TOP) * G);
+  const xOfCell = (gx, i) => box.x + ((gx + 0.5 + sub[i * 2] * 0.8) / G - LEFT) * box.s;
+  const yOfCell = (gy, i) => box.y + ((gy + 0.5 + sub[i * 2 + 1] * 0.8) / G - TOP) * box.s;
+
+  function occupy(i, gx, gy, amount) {
+    const c = cellOf(gx, gy);
+    cell[i] = c >= 0 ? c : -1;
+    occ[i] = c >= 0 ? amount : 0;
+    if (c >= 0) grid[c] += amount;
+  }
+  function vacate(i) {
+    if (cell[i] >= 0) grid[cell[i]] -= occ[i];
+    cell[i] = -1;
+    occ[i] = 0;
+  }
+
+  function wind(t, yRel) {
+    // gusts change over time and are stronger higher up
+    const gust = 0.55 + 0.45 * Math.sin(t * 1.3 + yRel * 4) * Math.sin(t * 0.37 + 1);
+    return windDir * windStrength * gust * (1.25 - 0.5 * Math.min(1, Math.max(0, yRel)));
+  }
+
   function beginCrumble() {
+    grid.fill(0);
+    windDir = Math.random() < 0.5 ? -1 : 1; // the wind picks a side each time
+    windStrength = box.s * (0.5 + Math.random() * 0.45);
+    const T = targets[shape];
     for (let i = 0; i < N; i++) {
       // Few grains let go at first, then more and more: P(released by t) = (t / CRUMBLE)^3
       release[i] = CRUMBLE * Math.cbrt(Math.random());
-      vx[i] = (Math.random() - 0.3) * 50;
-      vy[i] = -Math.random() * 20;
-      floor[i] = 0.965 + Math.random() * 0.03;
       state[i] = 0;
+      occupy(i, Math.floor((T[i * 2] + LEFT) * G), Math.floor((T[i * 2 + 1] + TOP) * G), CAP);
+    }
+  }
+
+  function letGo(i, t) {
+    vacate(i);
+    state[i] = 1;
+    vx[i] = wind(t, 0.5) * 0.2 + (Math.random() - 0.5) * box.s * 0.08;
+    vy[i] = -Math.random() * box.s * 0.05;
+  }
+
+  // Try to roll from (gx, gy) to a lower neighbour, wind side first. Returns the column step, or 0.
+  // Sometimes a grain slides two cells, not one: that lowers the slope of the pile from a
+  // perfect 45° to a rougher, more natural one.
+  function rollDir(gx, gy, prefer) {
+    const a = prefer, b = -prefer;
+    if (free(gx + a, gy + 1)) return a;
+    if (free(gx + b, gy + 1)) return b;
+    if (Math.random() < 0.45) {
+      if (free(gx + a, gy) && free(gx + 2 * a, gy + 1)) return 2 * a;
+      if (free(gx + b, gy) && free(gx + 2 * b, gy + 1)) return 2 * b;
+    }
+    return 0;
+  }
+
+  function stepCrumble(t, dt) {
+    const T = targets[shape];
+    const g = box.s * 2.4; // gravity scales with the figure
+    const cs = box.s / G; // cell size in pixels
+    for (let i = 0; i < N; i++) {
+      const st = state[i];
+      if (st === 0) {
+        // still part of the figure: tremble harder as the grain's moment comes
+        const near = Math.max(0, 1 - (release[i] - t) / 1.2);
+        x[i] = box.x + T[i * 2] * box.s + Math.sin(t * 9 + phase[i]) * (0.3 + near);
+        y[i] = box.y + T[i * 2 + 1] * box.s + Math.cos(t * 7 + phase[i]) * (0.3 + near * 0.7);
+        if (t >= release[i]) { letGo(i, t); continue; }
+        // undermined: nothing below and to either side, so the grain sags loose early
+        const c = cell[i];
+        if (c >= 0 && t > 0.4) {
+          const gx = c % GW, gy = (c / GW) | 0;
+          if (free(gx, gy + 1) && free(gx - 1, gy + 1) && free(gx + 1, gy + 1) && Math.random() < 0.06) letGo(i, t);
+        }
+      } else if (st === 1) {
+        // flying: gravity, air drag, and wind that pushes light grains harder
+        const yRel = (y[i] - box.y) / box.s;
+        const w = weight[i];
+        vx[i] += (wind(t, yRel) - vx[i]) * (1.6 / w) * dt;
+        vy[i] += g * dt;
+        vy[i] -= vy[i] * (0.9 / w) * dt;
+        // move in steps of at most one cell, so fast grains don't pass through the sand
+        const dx = vx[i] * dt, dy = vy[i] * dt;
+        const n = Math.min(10, Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / cs)));
+        for (let k = 0; k < n; k++) {
+          const nx = x[i] + dx / n, ny = y[i] + dy / n;
+          const gx = gxOf(nx), gy = gyOf(ny);
+          if (free(gx, gy)) { x[i] = nx; y[i] = ny; continue; }
+          // hit sand or the floor: roll off a slope if there is one, else come to rest
+          const cgx = gxOf(x[i]), cgy = gyOf(y[i]);
+          const prefer = Math.sign(vx[i] + (Math.random() - 0.5) * cs * 20) || 1;
+          const r = rollDir(cgx, cgy, prefer);
+          if (r !== 0) {
+            x[i] += r * cs * 0.9;
+            y[i] += cs * 0.6;
+            vx[i] = r * Math.max(Math.abs(vx[i]) * 0.6, cs * 12);
+            vy[i] *= 0.35;
+          } else if (free(cgx, cgy)) {
+            state[i] = 2;
+            occupy(i, cgx, cgy, 1);
+            vx[i] = vy[i] = 0;
+          } else {
+            // boxed in (inside the figure, or a full cell): wait until the sand around clears
+            vx[i] = vy[i] = 0;
+          }
+          break;
+        }
+        if (y[i] > box.y + box.s * 2 || Math.abs(x[i] - (box.x + box.s / 2)) > W * 2) vx[i] = vy[i] = 0;
+      } else {
+        // resting: ease into the cell; start sliding again if the sand below gives way
+        const c = cell[i];
+        if (c < 0) { state[i] = 1; continue; }
+        const gx = c % GW, gy = (c / GW) | 0;
+        x[i] += (xOfCell(gx, i) - x[i]) * 0.35;
+        y[i] += (yOfCell(gy, i) - y[i]) * 0.35;
+        if (free(gx, gy + 1)) { vacate(i); state[i] = 1; vy[i] = 0; vx[i] = 0; }
+        else if ((i + Math.floor(t * 60)) % 3 === 0) {
+          const r = rollDir(gx, gy, windDir);
+          if (r !== 0) { vacate(i); state[i] = 1; vx[i] = r * cs * 14; vy[i] = 0; }
+          else if (free(gx, gy - 1)) {
+            // on the surface: a gust can lift a light grain and carry it off
+            const lift = (Math.abs(wind(t, (y[i] - box.y) / box.s)) / box.s) * 0.012 / (weight[i] * weight[i]);
+            if (Math.random() < lift) {
+              vacate(i);
+              state[i] = 1;
+              vx[i] = wind(t, 0.5) * 0.6;
+              vy[i] = -box.s * (0.15 + Math.random() * 0.25);
+            }
+          }
+        }
+      }
     }
   }
 
@@ -378,7 +532,10 @@ function startSand(statueImg) {
 
   const COLORS = ["#ff2e48", "#2cff86", "#3a6bff"];
 
+  let lastNow = 0;
   function frame(now) {
+    const dtFrame = lastNow ? (now - lastNow) / 1000 : 1 / 60;
+    lastNow = now;
     let t = now / 1000 - t0;
     if (AT >= 0) t = Math.min(t, AT);
     const T = targets[shape];
@@ -389,10 +546,11 @@ function startSand(statueImg) {
       for (let i = 0; i < N; i++) {
         x[i] = nb.x + (x[i] - box.x) * k;
         y[i] = nb.y + (y[i] - box.y) * k;
+        px[i] = nb.x + (px[i] - box.x) * k;
+        py[i] = nb.y + (py[i] - box.y) * k;
       }
       box = nb;
     }
-    const g = box.s * 2.6; // gravity scales with the figure
 
     if (mode === "form") {
       // Swirl: each grain travels round the figure centre in a spiral. It swings out
@@ -428,30 +586,7 @@ function startSand(statueImg) {
       }
       if (t > HOLD && !still) { mode = "crumble"; t0 += t; beginCrumble(); }
     } else if (mode === "crumble") {
-      const dt = 1 / 60;
-      for (let i = 0; i < N; i++) {
-        if (state[i] === 0) {
-          // tremble harder as the grain's moment comes
-          const near = Math.max(0, 1 - (release[i] - t) / 1.2);
-          x[i] = box.x + T[i * 2] * box.s + Math.sin(t * 9 + phase[i]) * (0.35 + near * 1.2);
-          y[i] = box.y + T[i * 2 + 1] * box.s + Math.cos(t * 7 + phase[i]) * (0.35 + near * 0.8);
-          if (t >= release[i]) state[i] = 1;
-        } else if (state[i] === 1) {
-          vy[i] += g * dt;
-          x[i] += vx[i] * dt;
-          y[i] += vy[i] * dt;
-          const fy = box.y + floor[i] * box.s;
-          if (y[i] >= fy) {
-            // land and slide out a little, so the heap spreads
-            y[i] = fy;
-            state[i] = 2;
-            vx[i] = (Math.random() - 0.5) * box.s * 0.5;
-          }
-        } else if (state[i] === 2) {
-          x[i] += vx[i] * dt;
-          vx[i] *= 0.9;
-        }
-      }
+      if (!(AT >= 0 && t >= AT)) stepCrumble(t, Math.min(1 / 30, Math.max(1 / 240, dtFrame)));
       if (t > CRUMBLE + SETTLE) {
         shape = (shape + 1) % SHAPES.length;
         mode = "form";
@@ -460,26 +595,43 @@ function startSand(statueImg) {
       }
     }
 
-    if (mode === "hold") {
-      ctx.clearRect(0, 0, W, H);
-    } else {
-      // Fade the last frame instead of clearing it: moving grains leave short trails
-      ctx.globalCompositeOperation = "destination-out";
-      ctx.fillStyle = "rgba(0,0,0,0.32)";
-      ctx.fillRect(0, 0, W, H);
-    }
+    // Clear every frame, so grains look the same moving or still. Moving grains get a
+    // short faint streak back to where they were, which shows the direction of travel.
+    ctx.clearRect(0, 0, W, H);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = 0.9;
+    ctx.lineCap = "round";
     for (let c = 0; c < 3; c++) {
+      ctx.strokeStyle = COLORS[c];
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      for (let i = c; i < N; i += 3) {
+        const ddx = x[i] - px[i], ddy = y[i] - py[i];
+        const d2 = ddx * ddx + ddy * ddy;
+        if (d2 > 2.5 && d2 < 6400) {
+          ctx.moveTo(px[i] - ddx * 0.8, py[i] - ddy * 0.8);
+          ctx.lineTo(x[i], y[i]);
+        }
+      }
+      ctx.stroke();
+      ctx.globalAlpha = 0.9;
       ctx.fillStyle = COLORS[c];
       for (let i = c; i < N; i += 3) ctx.fillRect(x[i], y[i], size[i], size[i]);
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
+    px.set(x);
+    py.set(y);
 
     if (!still || mode !== "hold") requestAnimationFrame(frame);
   }
 
+  if (params.has("crumble") && !still) {
+    // Tuning aid: start with the figure built and go straight to the crumble
+    for (let i = 0; i < N; i++) { x[i] = px[i] = box.x + targets[shape][i * 2] * box.s; y[i] = py[i] = box.y + targets[shape][i * 2 + 1] * box.s; }
+    mode = "crumble";
+    beginCrumble();
+  }
   if (still) {
     // No motion: draw the first figure once, in place.
     for (let i = 0; i < N; i++) { x[i] = box.x + targets[shape][i * 2] * box.s; y[i] = box.y + targets[shape][i * 2 + 1] * box.s; }

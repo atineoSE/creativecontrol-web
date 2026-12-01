@@ -25,15 +25,29 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
   - **The swirl:** each grain spirals round the figure centre. Mid-flight it swings out
     across the whole screen and joins one of three turning spiral arms, like a galaxy.
     Then it winds in to its place. The bottom of the figure lands first. Moving grains
-    leave short trails.
+    leave short streaks. The canvas is cleared every frame, so grains keep the same
+    colour moving or still.
+  - **The crumble (physics):** a hybrid in the style of falling-sand games (Noita,
+    sandspiel). Grains fly freely with gravity, air drag and wind, but collide against
+    a coarse grid. Grains still in the figure make their cells solid, so loose grains
+    land on the figure and roll down its sides. Grains at rest pile up and slide on.
+    Grains let go slowly at first, then fast. A grain with nothing under it sags loose
+    early, and a grain deep inside waits until the sand around it clears.
+    - **Wind:** it picks a side for each crumble, gusts over time, and blows harder
+      higher up. It can lift light grains off the top of the pile.
+    - **Weight:** each grain has its own weight. Light grains (also the smaller ones)
+      drift further, and heavy ones drop straight down.
+    - **Slope:** a grain sometimes slides two cells instead of one, so the pile is a
+      rough dune rather than a perfect 45° pyramid.
   - **Layout:** the canvas covers the screen, so the swirl can go anywhere. The figure
     itself sits over the empty `.figure-slot` element, which the CSS places. If the slot
     moves (scroll, resize), the grains move with it.
   - Each figure is drawn in grey on a hidden canvas. Brighter pixels get more grains,
     which gives the shading. To change a figure, edit its function in `sand.js`.
   - Tuning aids: `?shape=1` starts on a given figure (0 to 3). `?at=2` stops the clock
-    2 seconds into the first build, so you can look at one moment. `?at=4.6` shows the
-    finished figure.
+    2 seconds into the first phase, so you can look at one moment. `?at=4.6` shows the
+    finished figure. `?crumble=1` skips the build and starts with the crumble, so
+    `?crumble=1&at=3.5` shows the crumble 3.5 seconds in.
   - The head is built from a real statue: *Head of Aphrodite*, 325–100 BCE, Cleveland
     Museum of Art, 1925.736. The photo is CC0 (open access), so no credit is required.
     If the image fails to load, `sand.js` falls back to a drawn profile.
