@@ -27,7 +27,7 @@ body {
   position: fixed;
   inset: -20vmax;
   filter: blur(70px) saturate(1.2);
-  opacity: 0.55;
+  opacity: 0.3;
   transform: translate(calc(var(--px) * -2vmin), calc(var(--py) * -2vmin));
   transition: transform 1.2s cubic-bezier(.2, .7, .2, 1);
 }
@@ -69,6 +69,16 @@ body {
   height: 100%;
   opacity: 0.09;
   mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+/* ---------- Sand figures (sand.js) ---------- */
+
+.sand {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   pointer-events: none;
 }
 
@@ -215,4 +225,23 @@ footer {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .light { transform: none; }
+}
+
+/* ---------- Layout by screen size ---------- */
+
+/* Phone: figure on top, text below */
+@media (max-width: 899px) {
+  main { justify-content: flex-end; padding-bottom: 14vh; }
+}
+
+/* Desktop: text on the left, figure on the right */
+@media (min-width: 900px) {
+  main {
+    align-items: flex-start;
+    width: 50%;
+    padding-left: 8vw;
+    text-align: left;
+  }
+  .creative { font-size: clamp(4.6rem, 9.5vw, 10rem); }
+  .control { font-size: clamp(1.3rem, 2.65vw, 2.8rem); }
 }
