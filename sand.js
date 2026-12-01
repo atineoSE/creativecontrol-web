@@ -34,6 +34,8 @@ const SAND = {
     slide: 0.45, // chance a grain slides two cells (lower, rougher slopes)
     sag: 0.06, // chance per frame that an undermined grain lets go early
     tremble: 1, // shake before a grain lets go
+    pieces: 1, // 1 = parts cut off from the base fall as one piece; 0 = off
+    landCrumble: 0.6, // seconds a fallen piece takes to crumble after it lands
     webgl: 1, // 1 = draw with the GPU (fast), 0 = canvas 2D (slow, the fallback); needs a reload
   },
   dev: new URLSearchParams(location.search).has("dev"),
@@ -484,7 +486,7 @@ function startSand(statueImg) {
   const sx = new Float32Array(N), sy = new Float32Array(N); // where the grain starts the build, in box units
   const cur = new Float32Array(N * 2); // the current figure: grain i's place, in box units (0..1)
   const release = new Float32Array(N);
-  const state = new Uint8Array(N); // 0 attached, 1 flying, 2 resting on the sand
+  const state = new Uint8Array(N); // 0 attached, 1 flying, 2 resting on the sand, 3 in a falling piece
   const cell = new Int32Array(N); // grid cell a grain sits in (attached or resting), -1 if none
   const px = new Float32Array(N), py = new Float32Array(N); // last frame's position, for trails
   const chan = new Uint8Array(N);
@@ -598,7 +600,124 @@ function startSand(statueImg) {
       release[i] = offset + P.crumble * Math.cbrt(Math.random());
       state[i] = 0;
       occupy(i, Math.floor((T[i * 2] + LEFT) * G), Math.floor((T[i * 2 + 1] + TOP) * G), CAP);
+      ccell[i] = Math.min(CW - 1, Math.max(0, Math.floor((T[i * 2] + LEFT) * CR))) +
+        Math.min(CH - 1, Math.max(0, Math.floor((T[i * 2 + 1] + TOP) * CR))) * CW;
     }
+    // Parts that float from the start (the planet's moon) are not held up by anything; leave them be.
+    chunkAlive.fill(0);
+    floating.fill(0);
+    support(true);
+    for (let i = 0; i < N; i++) floating[i] = reached[ccell[i]] ? 0 : 1;
+  }
+
+  // ---------- Support: pieces that lose their base fall ----------
+  // On a coarse grid, find the figure's cells that still connect (through other cells of the
+  // figure) to its base. Grains in cells that don't connect fall together as one piece, and
+  // break into loose sand when the piece hits something.
+  const CR = 40; // coarse cells across the figure box
+  const CW = Math.round(CR * (1 + 2 * LEFT)), CH = Math.round(CR * (TOP + 1.05));
+  const ccount = new Uint16Array(CW * CH), reached = new Uint8Array(CW * CH), queue = new Int32Array(CW * CH);
+  const ccell = new Int32Array(N), floating = new Uint8Array(N), chunkOf = new Uint8Array(N);
+  const MAXC = 64;
+  const chunkDy = new Float32Array(MAXC), chunkVy = new Float32Array(MAXC), chunkAlive = new Uint8Array(MAXC);
+  const chunkNd = new Float32Array(MAXC), chunkHit = new Uint8Array(MAXC);
+  let baseRow = 0, nextChunk = 0, supportTick = 0;
+
+  function support(init) {
+    ccount.fill(0);
+    reached.fill(0);
+    let low = 0;
+    for (let i = 0; i < N; i++) {
+      if (state[i] !== 0 || floating[i]) continue;
+      ccount[ccell[i]]++;
+      if (init) low = Math.max(low, (ccell[i] / CW) | 0);
+    }
+    if (init) baseRow = low;
+    // seeds: the bottom rows of the figure as it was built
+    let head = 0, tail = 0;
+    for (let r = Math.max(0, baseRow - 1); r <= baseRow; r++)
+      for (let c = 0; c < CW; c++) {
+        const k = r * CW + c;
+        if (ccount[k] && !reached[k]) { reached[k] = 1; queue[tail++] = k; }
+      }
+    while (head < tail) {
+      const k = queue[head++], cx = k % CW, cy = (k / CW) | 0;
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = cx + dx, ny = cy + dy;
+          if (nx < 0 || ny < 0 || nx >= CW || ny >= CH) continue;
+          const n = ny * CW + nx;
+          if (ccount[n] && !reached[n]) { reached[n] = 1; queue[tail++] = n; }
+        }
+    }
+  }
+
+  // Grains still attached but cut off from the base become one falling piece.
+  function detach() {
+    support(false);
+    let k = -1;
+    for (let i = 0; i < N; i++) {
+      if (state[i] !== 0 || floating[i] || reached[ccell[i]]) continue;
+      if (k < 0) {
+        k = nextChunk;
+        nextChunk = (nextChunk + 1) % MAXC;
+        chunkAlive[k] = 1;
+        chunkDy[k] = 0;
+        chunkVy[k] = 0;
+      }
+      vacate(i);
+      state[i] = 3;
+      chunkOf[i] = k;
+    }
+  }
+
+  // Move the falling pieces. A piece falls as a whole until any of its grains would enter sand,
+  // the rest of the figure or the floor. There it stops and crumbles fast, bottom first.
+  function stepChunks(t, dt) {
+    let any = false;
+    for (let k = 0; k < MAXC; k++) {
+      if (!chunkAlive[k]) continue;
+      any = true;
+      chunkVy[k] += P.gravity * dt;
+      chunkHit[k] = 0;
+    }
+    if (!any) return;
+    const T = cur;
+    // test in steps of at most one cell, so a fast piece doesn't pass through thin sand
+    let steps = 1;
+    for (let k = 0; k < MAXC; k++) if (chunkAlive[k]) steps = Math.max(steps, Math.ceil(chunkVy[k] * dt * G));
+    steps = Math.min(steps, 8);
+    for (let s = 1; s <= steps; s++) {
+      for (let k = 0; k < MAXC; k++) chunkNd[k] = chunkDy[k] + (chunkVy[k] * dt * s) / steps;
+      for (let i = 0; i < N; i++) {
+        if (state[i] !== 3 || chunkHit[chunkOf[i]]) continue;
+        const k = chunkOf[i];
+        const gx = Math.floor((T[i * 2] + LEFT) * G), gy = Math.floor((T[i * 2 + 1] + chunkNd[k] + TOP) * G);
+        const c = cellOf(gx, gy);
+        if (c === -2 || (c >= 0 && grid[c] > 0)) chunkHit[k] = s; // first step that hits
+      }
+    }
+    for (let k = 0; k < MAXC; k++) {
+      if (!chunkAlive[k]) continue;
+      if (chunkHit[k]) chunkDy[k] += (chunkVy[k] * dt * (chunkHit[k] - 1)) / steps;
+      else chunkDy[k] += chunkVy[k] * dt;
+    }
+    for (let i = 0; i < N; i++) {
+      if (state[i] !== 3) continue;
+      const k = chunkOf[i];
+      if (chunkHit[k]) {
+        // landed: the grain becomes part of the figure again where the piece stopped, and
+        // lets go soon (the lower, the sooner; grains with nothing below sag loose anyway)
+        T[i * 2 + 1] += chunkDy[k];
+        state[i] = 0;
+        floating[i] = 1; // not part of the support check any more
+        occupy(i, Math.floor((T[i * 2] + LEFT) * G), Math.floor((T[i * 2 + 1] + TOP) * G), CAP);
+        release[i] = t + (1 - Math.min(1, T[i * 2 + 1])) * P.landCrumble + Math.random() * P.landCrumble * 0.5;
+      }
+      x[i] = box.x + T[i * 2] * box.s;
+      y[i] = box.y + (T[i * 2 + 1] + (chunkHit[k] ? 0 : chunkDy[k])) * box.s;
+    }
+    for (let k = 0; k < MAXC; k++) if (chunkHit[k]) chunkAlive[k] = 0;
   }
 
   function letGo(i, t) {
@@ -626,8 +745,11 @@ function startSand(statueImg) {
     const T = cur;
     const g = box.s * P.gravity; // gravity scales with the figure
     const cs = box.s / G; // cell size in pixels
+    if (P.pieces && ++supportTick % 4 === 0) detach();
+    stepChunks(t, dt);
     for (let i = 0; i < N; i++) {
       const st = state[i];
+      if (st === 3) continue; // moved by stepChunks
       if (st === 0) {
         // still part of the figure: tremble harder as the grain's moment comes
         const near = Math.max(0, 1 - (release[i] - t) / 1.2);
@@ -740,7 +862,7 @@ function startSand(statueImg) {
       const d2 = dx * dx + dy * dy;
       if (d2 >= r2) continue;
       const d = Math.sqrt(d2) || 1, f = 1 - d / rad;
-      if (state[i] === 0) letGo(i, t);
+      if (state[i] === 0 || state[i] === 3) letGo(i, t);
       else if (state[i] === 2) { vacate(i); state[i] = 1; vx[i] = vy[i] = 0; }
       // follow the pointer's motion, plus a small push out from its centre; light grains fly further
       const w = weight[i];

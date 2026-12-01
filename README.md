@@ -38,6 +38,11 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
     land on the figure and roll down its sides. Grains at rest pile up and slide on.
     Grains let go slowly at first, then fast. A grain with nothing under it sags loose
     early, and a grain deep inside waits until the sand around it clears.
+    - **Pieces:** a few times a second, the code checks which parts of the figure still
+      connect to its base, on a coarse grid. A part that is cut off (by the cursor, or as
+      the figure wears away) falls as one piece. Where it lands, it stops and crumbles
+      within about half a second, bottom first. Parts that float from the start, like the
+      planet's moon, are left alone.
     - **Wind:** it picks a side for each crumble, gusts over time, and blows harder
       higher up. It can lift light grains off the top of the pile.
     - **Weight:** each grain has its own weight. Light grains (also the smaller ones)
