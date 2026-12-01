@@ -18,14 +18,22 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
   the right. The logo is drawn three times, once in each colour channel. The channels
   drift out of line and meet again as white.
 - **Mission:** "Engineering solutions for the modern artist".
-- **Sand figures:** about 9,000 red, green and blue grains (4,500 on phones) build a
-  figure from the bottom up, hold it, then crumble. Few grains fall at first, then more
-  and more, and they pile up on the ground. Then they rise into the next figure: a
-  tower, a Greek statue head, a mountain, a planet. Where grains overlap, the colours
-  add up to white.
+- **Sand figures:** about 14,000 red, green and blue grains (6,500 on phones) build a
+  figure, hold it, then crumble. Few grains fall at first, then more and more, and they
+  pile up on the ground. Then they swirl up into the next figure: a tower, a Greek
+  statue head, a mountain, a planet. Where grains overlap, the colours add up to white.
+  - **The swirl:** each grain spirals round the figure centre. Mid-flight it swings out
+    across the whole screen and joins one of three turning spiral arms, like a galaxy.
+    Then it winds in to its place. The bottom of the figure lands first. Moving grains
+    leave short trails.
+  - **Layout:** the canvas covers the screen, so the swirl can go anywhere. The figure
+    itself sits over the empty `.figure-slot` element, which the CSS places. If the slot
+    moves (scroll, resize), the grains move with it.
   - Each figure is drawn in grey on a hidden canvas. Brighter pixels get more grains,
     which gives the shading. To change a figure, edit its function in `sand.js`.
-  - Add `?shape=1` to the URL to start on a given figure (0 to 3) when you tune one.
+  - Tuning aids: `?shape=1` starts on a given figure (0 to 3). `?at=2` stops the clock
+    2 seconds into the first build, so you can look at one moment. `?at=4.6` shows the
+    finished figure.
   - The head is built from a real statue: *Head of Aphrodite*, 325–100 BCE, Cleveland
     Museum of Art, 1925.736. The photo is CC0 (open access), so no credit is required.
     If the image fails to load, `sand.js` falls back to a drawn profile.
@@ -33,6 +41,9 @@ A static landing page for CreativeControl. Plain HTML, CSS and a few lines of JS
     Otherwise the face turns into even noise.
   - Idea from shape-morphing particle demos (a p5.js CodePen) plus falling-sand
     effects. The code is our own.
+- **Responsive:** phones show the figure on top and the text below. A phone on its side
+  shows them side by side. Desktop has the text on the left and the figure on the right.
+  The page scrolls when the content is taller than the screen.
 - The page respects `prefers-reduced-motion`: it shows one still figure.
 
 ## Preview

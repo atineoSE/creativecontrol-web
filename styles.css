@@ -11,13 +11,13 @@
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
 
-html, body { height: 100%; }
 
 body {
   background: var(--bg);
   color: var(--ink);
   font-family: var(--sans);
-  overflow: hidden;
+  min-height: 100svh;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -86,14 +86,29 @@ body {
 
 main {
   position: relative;
-  min-height: 100%;
+  min-height: calc(100svh - 3.5rem); /* leave room for the footer */
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: clamp(1.6rem, 4vh, 3rem);
-  padding: 2rem;
+  gap: clamp(1rem, 4vh, 2.5rem);
+  padding: clamp(1rem, 4vw, 2rem);
   text-align: center;
+}
+
+.copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(1.4rem, 4vh, 3rem);
+  min-width: 0;
+}
+
+/* Empty box the sand figure is drawn over (the canvas itself covers the whole screen) */
+.figure-slot {
+  width: min(92vw, 50svh);
+  aspect-ratio: 1;
+  flex: none;
 }
 
 /* ---------- Logo: three channels out of register ---------- */
@@ -143,7 +158,7 @@ main {
   font-style: italic;
   font-weight: 300;
   font-variation-settings: "opsz" 144;
-  font-size: clamp(4.6rem, 14vw, 11.5rem);
+  font-size: clamp(3rem, 19vw, 7rem);
   letter-spacing: -0.035em;
   line-height: 0.9;
   padding-right: 0.08em; /* keep the italic overhang inside the box */
@@ -153,7 +168,7 @@ main {
   font-family: var(--sans);
   font-weight: 600;
   text-transform: uppercase;
-  font-size: clamp(1.3rem, 3.9vw, 3.2rem);
+  font-size: clamp(0.8rem, 5.3vw, 1.95rem);
   letter-spacing: 0.52em;
   margin-top: -0.35em;
   align-self: flex-end;
@@ -189,10 +204,8 @@ main {
 }
 
 footer {
-  position: fixed;
-  bottom: 1.2rem;
-  left: 0;
-  right: 0;
+  position: relative;
+  padding: 1.2rem 1rem 1.4rem;
   text-align: center;
   font-size: 0.7rem;
   letter-spacing: 0.18em;
@@ -229,19 +242,34 @@ footer {
 
 /* ---------- Layout by screen size ---------- */
 
-/* Phone: figure on top, text below */
-@media (max-width: 899px) {
-  main { justify-content: flex-end; padding-bottom: 14vh; }
+/* Phones and narrow windows: figure on top, text below (the default above). */
+
+/* Short, wide screens (a phone on its side): figure and text side by side, smaller. */
+@media (max-width: 899px) and (orientation: landscape) and (max-height: 560px) {
+  main { flex-direction: row; gap: 4vw; }
+  .figure-slot { width: min(44vw, 86svh); }
+  .creative { font-size: clamp(2.6rem, 9vw, 5rem); }
+  .control { font-size: clamp(0.75rem, 2.5vw, 1.4rem); }
 }
 
 /* Desktop: text on the left, figure on the right */
 @media (min-width: 900px) {
   main {
-    align-items: flex-start;
-    width: 50%;
-    padding-left: 8vw;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 4vw;
+    padding: 2rem 6vw;
     text-align: left;
   }
+  .copy { align-items: flex-start; }
+  .figure-slot {
+    grid-column: 2;
+    grid-row: 1;
+    width: min(100%, 74svh);
+    justify-self: center;
+  }
+  .copy { grid-column: 1; grid-row: 1; }
   .creative { font-size: clamp(4.6rem, 9.5vw, 10rem); }
   .control { font-size: clamp(1.3rem, 2.65vw, 2.8rem); }
 }

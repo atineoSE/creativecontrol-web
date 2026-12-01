@@ -11,8 +11,8 @@ function startSand(statueImg) {
   const N = innerWidth < 700 ? 6500 : 14000;
 
   // ---------- Timing (seconds) ----------
-  const FORM_SPREAD = 1.3; // how long the build-up wave takes
-  const FORM_DUR = 1.5; // travel time of one grain
+  const FORM_SPREAD = 1.6; // how long the build-up wave takes
+  const FORM_DUR = 3.0; // travel time of one grain, swirl included
   const HOLD = 3.4;
   const CRUMBLE = 4.2; // window in which grains let go
   const SETTLE = 1.1; // time for the last grains to land
@@ -293,6 +293,10 @@ function startSand(statueImg) {
 
   // ---------- Layout ----------
 
+  // The canvas covers the screen, so grains can swirl anywhere. The figure itself sits
+  // over .figure-slot, which the CSS places. When the slot moves (scroll, resize), every
+  // grain moves with it.
+  const slot = document.querySelector(".figure-slot");
   let W = 0, H = 0, box = { x: 0, y: 0, s: 1 };
 
   function resize() {
@@ -302,23 +306,25 @@ function startSand(statueImg) {
     canvas.width = W * dpr;
     canvas.height = H * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    if (W >= 900) {
-      const s = Math.min(W * 0.4, H * 0.74);
-      box = { x: W * 0.73 - s / 2, y: H * 0.5 - s / 2, s };
-    } else {
-      const s = Math.min(W * 0.92, H * 0.5);
-      box = { x: W / 2 - s / 2, y: H * 0.04, s };
-    }
   }
+
+  function measure() {
+    const r = slot.getBoundingClientRect();
+    const s = Math.min(r.width, r.height) || 1;
+    return { x: r.left + (r.width - s) / 2, y: r.top + (r.height - s) / 2, s };
+  }
+
   resize();
-  addEventListener("resize", resize);
+  box = measure();
 
   // ---------- Grains ----------
 
   const x = new Float32Array(N), y = new Float32Array(N);
-  const sx = new Float32Array(N), sy = new Float32Array(N); // start of a form move
   const vx = new Float32Array(N), vy = new Float32Array(N);
-  const delay = new Float32Array(N), swirl = new Float32Array(N), phase = new Float32Array(N);
+  const delay = new Float32Array(N), phase = new Float32Array(N);
+  const r0 = new Float32Array(N), a0 = new Float32Array(N); // start, as distance and angle from the figure centre
+  const turns = new Float32Array(N), reach = new Float32Array(N); // how far round and how far out each grain swirls
+  const arm = new Float32Array(N); // which spiral arm the grain joins mid-flight, with a little spread
   const release = new Float32Array(N), floor = new Float32Array(N);
   const state = new Uint8Array(N); // 0 attached, 1 falling, 2 landed
   const chan = new Uint8Array(N);
@@ -333,19 +339,24 @@ function startSand(statueImg) {
     y[i] = box.y + box.s * (0.97 + Math.random() * 0.02);
   }
 
-  // ?shape=1 starts on the face, handy when tuning a figure
-  let shape = (parseInt(new URLSearchParams(location.search).get("shape"), 10) || 0) % SHAPES.length;
+  // Tuning aids: ?shape=1 starts on the statue; ?at=2 stops the clock 2 s into the first build
+  const params = new URLSearchParams(location.search);
+  let shape = (parseInt(params.get("shape"), 10) || 0) % SHAPES.length;
+  const AT = parseFloat(params.get("at"));
   let mode = "form";
   let t0 = performance.now() / 1000;
 
   function beginForm() {
     const T = targets[shape];
     for (let i = 0; i < N; i++) {
-      sx[i] = x[i];
-      sy[i] = y[i];
+      const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
+      r0[i] = Math.hypot(x[i] - cx, y[i] - cy);
+      a0[i] = Math.atan2(y[i] - cy, x[i] - cx);
+      turns[i] = Math.random() < 0.65 ? 1 : 2; // whole turns, so each grain ends at its own place
+      reach[i] = 0.15 + Math.random() * 0.85; // some grains stay close, some sweep the whole screen
+      arm[i] = ((i % 3) * 2 * Math.PI) / 3 + (Math.random() + Math.random() - 1) * 0.35;
       // bottom of the figure first, so it builds upward
       delay[i] = (1 - T[i * 2 + 1]) * FORM_SPREAD * 0.75 + Math.random() * FORM_SPREAD * 0.25;
-      swirl[i] = (Math.random() - 0.5) * 0.35;
       state[i] = 0;
     }
   }
@@ -368,18 +379,46 @@ function startSand(statueImg) {
   const COLORS = ["#ff2e48", "#2cff86", "#3a6bff"];
 
   function frame(now) {
-    const t = now / 1000 - t0;
+    let t = now / 1000 - t0;
+    if (AT >= 0) t = Math.min(t, AT);
     const T = targets[shape];
+    const nb = measure();
+    if (nb.x !== box.x || nb.y !== box.y || nb.s !== box.s) {
+      // the slot moved or changed size: carry the loose grains along
+      const k = nb.s / box.s;
+      for (let i = 0; i < N; i++) {
+        x[i] = nb.x + (x[i] - box.x) * k;
+        y[i] = nb.y + (y[i] - box.y) * k;
+      }
+      box = nb;
+    }
     const g = box.s * 2.6; // gravity scales with the figure
 
     if (mode === "form") {
+      // Swirl: each grain travels round the figure centre in a spiral. It swings out
+      // (up to the edges of the screen), then winds in to its place in the figure.
+      const cx = box.x + box.s / 2, cy = box.y + box.s / 2;
+      const R = Math.hypot(W, H) * 0.42;
       for (let i = 0; i < N; i++) {
         const k = Math.min(1, Math.max(0, (t - delay[i]) / FORM_DUR));
         const e = ease(k);
-        const tx = box.x + T[i * 2] * box.s, ty = box.y + T[i * 2 + 1] * box.s;
-        const arc = Math.sin(Math.PI * k) * swirl[i] * box.s;
-        x[i] = sx[i] + (tx - sx[i]) * e + arc;
-        y[i] = sy[i] + (ty - sy[i]) * e - Math.abs(arc) * 0.6;
+        const tx = box.x + T[i * 2] * box.s - cx, ty = box.y + T[i * 2 + 1] * box.s - cy;
+        const r1 = Math.hypot(tx, ty), a1 = Math.atan2(ty, tx);
+        let da = a1 - a0[i];
+        da -= Math.round(da / (2 * Math.PI)) * 2 * Math.PI; // shortest way round...
+        da += turns[i] * 2 * Math.PI; // ...plus whole turns, all the same way
+        let a = a0[i] + da * e;
+        // Mid-flight, pull the grain onto a spiral arm that turns over time (a galaxy)
+        const m = Math.pow(Math.sin(Math.PI * e), 1.5);
+        if (m > 0.001) {
+          const rr = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
+          let d = arm[i] + t * 1.1 + (rr / R) * 3.2 - a;
+          d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+          a += d * m * 0.85;
+        }
+        const r = r0[i] + (r1 - r0[i]) * e + Math.sin(Math.PI * e) * R * reach[i];
+        x[i] = cx + Math.cos(a) * r;
+        y[i] = cy + Math.sin(a) * r * (1 - 0.2 * Math.sin(Math.PI * e)); // flatter mid-flight, reads as depth
       }
       if (t > FORM_SPREAD + FORM_DUR) { mode = "hold"; t0 += t; }
     } else if (mode === "hold") {
@@ -421,7 +460,14 @@ function startSand(statueImg) {
       }
     }
 
-    ctx.clearRect(0, 0, W, H);
+    if (mode === "hold") {
+      ctx.clearRect(0, 0, W, H);
+    } else {
+      // Fade the last frame instead of clearing it: moving grains leave short trails
+      ctx.globalCompositeOperation = "destination-out";
+      ctx.fillStyle = "rgba(0,0,0,0.32)";
+      ctx.fillRect(0, 0, W, H);
+    }
     ctx.globalCompositeOperation = "lighter";
     ctx.globalAlpha = 0.9;
     for (let c = 0; c < 3; c++) {
@@ -439,6 +485,11 @@ function startSand(statueImg) {
     for (let i = 0; i < N; i++) { x[i] = box.x + targets[shape][i * 2] * box.s; y[i] = box.y + targets[shape][i * 2 + 1] * box.s; }
     mode = "hold";
   }
+  // With motion, every frame redraws. Without it, redraw only when the layout changes.
+  const redraw = () => { if (still) requestAnimationFrame(frame); };
+  addEventListener("resize", () => { resize(); redraw(); });
+  addEventListener("scroll", redraw, { passive: true });
+
   requestAnimationFrame((n) => { t0 = n / 1000; frame(n); });
 }
 
