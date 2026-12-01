@@ -14,6 +14,7 @@
       ["grainSize", 0.3, 3, 0.05],
       ["dotAlpha", 0.1, 1, 0.05],
       ["streak", 0, 1, 0.05],
+      ["webgl", 0, 1, 1, "reload"],
     ],
     Timing: [
       ["formSpread", 0, 5, 0.1],
@@ -154,7 +155,7 @@
     n++; sumDt += dt; sumJs += js; worst = Math.max(worst, dt);
     if (sumDt < 0.5) return;
     const fps = n / sumDt;
-    fpsEl.textContent = `${fps.toFixed(0)} fps`;
+    fpsEl.textContent = `${fps.toFixed(0)} fps · ${SAND.renderer}`;
     fpsEl.style.color = fps > 55 ? "#7f7" : fps > 40 ? "#fd5" : "#f66";
     jsEl.textContent = `js ${(sumJs / n).toFixed(1)} ms · worst ${(worst * 1000).toFixed(0)} ms · ${mode}`;
     n = sumDt = sumJs = worst = 0;

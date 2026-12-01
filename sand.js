@@ -36,17 +36,142 @@ const SAND = {
     slide: 0.45, // chance a grain slides two cells (lower, rougher slopes)
     sag: 0.06, // chance per frame that an undermined grain lets go early
     tremble: 1, // shake before a grain lets go
+    webgl: 1, // 1 = draw with the GPU (fast), 0 = canvas 2D (slow, the fallback); needs a reload
   },
   dev: new URLSearchParams(location.search).has("dev"),
   hooks: {}, // dev.js calls these: resize, restart
 };
 SAND.P = Object.assign({}, SAND.defaults, SAND.dev ? JSON.parse(localStorage.getItem("sand-dev") || "{}") : {});
 
+// ---------- WebGL renderer ----------
+// Draws every grain as a GPU point, and every streak as a line, in two draw calls.
+// Additive blending (ONE, ONE) adds the colours up like the 2D "lighter" mode.
+// Returns null if WebGL is not available; the caller then uses canvas 2D.
+function makeGL(canvas, COLORS_RGB) {
+  const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, preserveDrawingBuffer: false });
+  if (!gl) return null;
+  const vs = `
+    attribute vec2 pos; attribute float size; attribute float chan;
+    uniform vec2 res; uniform float scale; uniform vec3 cols[3];
+    varying vec3 col;
+    void main() {
+      vec2 p = pos / res * 2.0 - 1.0;
+      gl_Position = vec4(p.x, -p.y, 0.0, 1.0);
+      gl_PointSize = max(1.0, size * scale);
+      col = chan < 0.5 ? cols[0] : chan < 1.5 ? cols[1] : cols[2];
+    }`;
+  const fs = `
+    precision mediump float;
+    varying vec3 col; uniform float alpha;
+    void main() { gl_FragColor = vec4(col * alpha, alpha); }`;
+  const sh = (type, src) => {
+    const o = gl.createShader(type);
+    gl.shaderSource(o, src);
+    gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o));
+    return o;
+  };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, sh(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+  const loc = {
+    pos: gl.getAttribLocation(prog, "pos"), size: gl.getAttribLocation(prog, "size"), chan: gl.getAttribLocation(prog, "chan"),
+    res: gl.getUniformLocation(prog, "res"), scale: gl.getUniformLocation(prog, "scale"),
+    cols: gl.getUniformLocation(prog, "cols"), alpha: gl.getUniformLocation(prog, "alpha"),
+  };
+  gl.uniform3fv(loc.cols, COLORS_RGB.flat());
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.clearColor(0, 0, 0, 0);
+
+  let N = 0, dpr = 1;
+  const bufPos = gl.createBuffer(), bufSize = gl.createBuffer(), bufChan = gl.createBuffer();
+  const bufLine = gl.createBuffer(), bufLineChan = gl.createBuffer();
+  let pos, line, lineChan;
+
+  return {
+    init(size, chan) {
+      N = size.length;
+      pos = new Float32Array(N * 2);
+      line = new Float32Array(N * 4);
+      lineChan = new Float32Array(N * 2);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufSize);
+      gl.bufferData(gl.ARRAY_BUFFER, size, gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufChan);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(chan), gl.STATIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
+      gl.bufferData(gl.ARRAY_BUFFER, pos.byteLength, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufLine);
+      gl.bufferData(gl.ARRAY_BUFFER, line.byteLength, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufLineChan);
+      gl.bufferData(gl.ARRAY_BUFFER, lineChan.byteLength, gl.DYNAMIC_DRAW);
+    },
+    resize(W, H, d) {
+      dpr = d;
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      gl.uniform2f(loc.res, W, H);
+    },
+    draw(x, y, px, py, chan, gs, dotAlpha, streak) {
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      const bind = (buf, at, n) => {
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.enableVertexAttribArray(at);
+        gl.vertexAttribPointer(at, n, gl.FLOAT, false, 0, 0);
+      };
+      // streaks: from a little behind the last position to the current one
+      if (streak > 0) {
+        let m = 0;
+        for (let i = 0; i < N; i++) {
+          const ddx = x[i] - px[i], ddy = y[i] - py[i];
+          const d2 = ddx * ddx + ddy * ddy;
+          if (d2 > 2.5 && d2 < 6400) {
+            line[m * 4] = px[i] - ddx * 0.8; line[m * 4 + 1] = py[i] - ddy * 0.8;
+            line[m * 4 + 2] = x[i]; line[m * 4 + 3] = y[i];
+            lineChan[m * 2] = lineChan[m * 2 + 1] = chan[i];
+            m++;
+          }
+        }
+        if (m) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufLine);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, line.subarray(0, m * 4));
+          gl.bindBuffer(gl.ARRAY_BUFFER, bufLineChan);
+          gl.bufferSubData(gl.ARRAY_BUFFER, 0, lineChan.subarray(0, m * 2));
+          bind(bufLine, loc.pos, 2);
+          bind(bufLineChan, loc.chan, 1);
+          gl.disableVertexAttribArray(loc.size);
+          gl.vertexAttrib1f(loc.size, 1);
+          gl.uniform1f(loc.alpha, streak);
+          gl.drawArrays(gl.LINES, 0, m * 2);
+        }
+      }
+      // grains: points centred on the grain
+      for (let i = 0; i < N; i++) { pos[i * 2] = x[i]; pos[i * 2 + 1] = y[i]; }
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufPos);
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, pos);
+      bind(bufPos, loc.pos, 2);
+      bind(bufSize, loc.size, 1);
+      bind(bufChan, loc.chan, 1);
+      gl.uniform1f(loc.scale, gs * dpr);
+      gl.uniform1f(loc.alpha, dotAlpha);
+      gl.drawArrays(gl.POINTS, 0, N);
+    },
+  };
+}
+
 function startSand(statueImg) {
   const P = SAND.P;
   const canvas = document.querySelector("canvas.sand");
   if (!canvas) return;
-  const ctx = canvas.getContext("2d");
+  const COLORS = ["#ff2e48", "#2cff86", "#3a6bff"];
+  const rgb = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
+  let glr = null;
+  if (P.webgl) {
+    try { glr = makeGL(canvas, COLORS.map(rgb)); } catch (e) { console.warn("WebGL failed, using canvas 2D", e); }
+  }
+  const ctx = glr ? null : canvas.getContext("2d");
+  SAND.renderer = glr ? "webgl" : "2d";
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const S = 360; // size of the hidden drawing canvas
@@ -340,7 +465,8 @@ function startSand(statueImg) {
     H = innerHeight;
     canvas.width = W * dpr;
     canvas.height = H * dpr;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (glr) glr.resize(W, H, dpr);
+    else ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
   function measure() {
@@ -383,6 +509,7 @@ function startSand(statueImg) {
     px[i] = x[i];
     py[i] = y[i];
   }
+  if (glr) glr.init(size, chan);
 
   // Tuning aids: ?shape=1 starts on the statue; ?at=2 stops the clock 2 s into the first phase;
   // ?crumble=1 skips the build and starts crumbling
@@ -568,8 +695,6 @@ function startSand(statueImg) {
 
   beginForm();
 
-  const COLORS = ["#ff2e48", "#2cff86", "#3a6bff"];
-
   let lastNow = 0;
   function frame(now) {
     const dtFrame = lastNow ? (now - lastNow) / 1000 : 1 / 60;
@@ -635,6 +760,16 @@ function startSand(statueImg) {
 
     // Clear every frame, so grains look the same moving or still. Moving grains get a
     // short faint streak back to where they were, which shows the direction of travel.
+    if (glr) glr.draw(x, y, px, py, chan, P.grainSize, P.dotAlpha, P.streak);
+    else draw2d();
+    px.set(x);
+    py.set(y);
+    if (SAND.dev && SAND.hooks.frame) SAND.hooks.frame(dtFrame, performance.now() - jsStart, mode);
+
+    if (!still || mode !== "hold") requestAnimationFrame(frame);
+  }
+
+  function draw2d() {
     ctx.clearRect(0, 0, W, H);
     ctx.globalCompositeOperation = "lighter";
     ctx.lineCap = "round";
@@ -659,11 +794,6 @@ function startSand(statueImg) {
     }
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = "source-over";
-    px.set(x);
-    py.set(y);
-    if (SAND.dev && SAND.hooks.frame) SAND.hooks.frame(dtFrame, performance.now() - jsStart, mode);
-
-    if (!still || mode !== "hold") requestAnimationFrame(frame);
   }
 
   if (params.has("crumble") && !still) {

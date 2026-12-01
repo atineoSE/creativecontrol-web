@@ -79,6 +79,9 @@ timing, swirl and crumble physics.
 
 ## Speed
 
+- The grains are drawn with WebGL: all grains in one GPU call, and all streaks in a
+  second one. Canvas 2D needed one call per grain (14,000 a frame), which was too slow.
+  Canvas 2D stays as a fallback when WebGL is missing (`webgl: 0` in the dev panel forces it).
 - The lamps have no CSS blur. A blur over moving children is drawn again every frame;
   that made the animation choppy on large Retina screens. Their soft gradients replace it.
 - The canvas draws at 1.5× pixel density at most (`dprCap`), not 2×: that is 44% fewer
